@@ -1,0 +1,13 @@
+{
+  "name": "fantastic-blotter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal trade journal. Runs on your PC, or on Vercel with a private GitHub repo as storage.",
+  "scripts": {
+    "start": "node local.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
