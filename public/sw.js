@@ -1,6 +1,6 @@
 /* Keeps the app opening with no signal. Serves the saved copy at once, then refreshes it quietly,
    so a new deployment shows up the second time you open the app. */
-const CACHE = 'blotter-v1';
+const CACHE = 'blotter-v2';
 const SHELL = ['/', '/styles.css', '/core.js', '/store.js', '/app.js', '/manifest.webmanifest',
   '/fonts/besley.woff2', '/fonts/libre-franklin.woff2', '/icons/icon-192.png'];
 

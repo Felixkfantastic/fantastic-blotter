@@ -48,6 +48,12 @@
     return /^-?(\d+\.?\d*|\.\d+)$/.test(text) ? Number(text) : null;
   }
 
+  /** A money amount as people type it: "$1,440" is 1440, not 1.44. */
+  function cash(value) {
+    if (typeof value === 'number') return num(value);
+    return num(String(value ?? '').replace(/[$\s]/g, '').replace(/,(?=\d{3}(\D|$))/g, ''));
+  }
+
   const dayOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const timeOf = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const dateFromDay = day => {
@@ -78,10 +84,18 @@
 
   const pipsBetween = (a, b) => round(Math.abs(a - b) / PIP, 1);
 
-  /** Distances, reward to risk and dollars at risk for one set of prices. */
+  /** What `lots` loses or makes over a move of `pips`. */
+  const usdFor = (pips, lots) => round(pips * USD_PER_PIP_PER_LOT * lots);
+
+  // The risk bar runs from $0 to $1,000 and is curved, so small amounts get most of its length.
+  const RISK_BAR = { max: 1000, steps: 2000 };
+  const riskAtSlider = position => Math.round(RISK_BAR.max * (position / RISK_BAR.steps) ** 2);
+  const sliderAtRisk = usd => Math.round(RISK_BAR.steps * Math.sqrt(Math.min(Math.max(usd, 0), RISK_BAR.max) / RISK_BAR.max));
+
+  /** Distances, reward to risk, and the dollars lost or made for one set of prices. */
   function levels(input) {
     const entry = num(input.entry), stop = num(input.stop), target = num(input.target), lots = num(input.lots);
-    const out = { entry, stop, target, lots, stopPips: null, targetPips: null, rr: null, riskUsd: null, errors: [] };
+    const out = { entry, stop, target, lots, stopPips: null, targetPips: null, rr: null, riskUsd: null, rewardUsd: null, errors: [] };
     if (entry !== null && stop !== null) {
       if (entry === stop) out.errors.push('Entry and stop are the same price.');
       else {
@@ -97,7 +111,10 @@
       if (input.side === 'short' && target >= entry) out.errors.push('For a short, the target goes below the entry.');
     }
     if (out.stopPips && out.targetPips !== null) out.rr = round(Math.abs(target - entry) / Math.abs(entry - stop));
-    if (out.stopPips && lots > 0) out.riskUsd = round(out.stopPips * USD_PER_PIP_PER_LOT * lots);
+    if (out.stopPips && lots > 0) {
+      out.riskUsd = usdFor(out.stopPips, lots);
+      if (out.targetPips !== null && !out.errors.length) out.rewardUsd = usdFor(out.targetPips, lots);
+    }
     return out;
   }
 
@@ -312,6 +329,7 @@
   return {
     PAIRS, CHECKS, BREAKS, DEFAULT_SETTINGS,
     num, round, dayOf, timeOf, dateFromDay, isoLocal, weekOf, newId,
+    RISK_BAR, riskAtSlider, sliderAtRisk, usdFor, cash,
     levels, lotsFor, targetFor, rFor, checksFor, missingChecks, withBias, money, rText,
     settingsFrom, biasFor, counts, pnl, drawdownPct, riskCap, ruleBreaks, stats, moneyTotals, weekdayName,
   };

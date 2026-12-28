@@ -151,3 +151,24 @@ test('refuses to write your journal into a public repo', async () => {
     github.server.close();
   }
 });
+
+test('money typed with a thousands comma is read in full', () => {
+  assert.equal(C.cash('5,000'), 5000);
+  assert.equal(C.cash('$1,440'), 1440);
+  assert.equal(C.cash('43,5'), 43.5);
+  assert.equal(C.cash('-50'), -50);
+  assert.equal(C.cash(''), null);
+});
+
+test('the risk bar reaches every dollar from 0 to 1,000', () => {
+  for (let usd = 0; usd <= 1000; usd++) assert.equal(C.riskAtSlider(C.sliderAtRisk(usd)), usd);
+  assert.equal(C.riskAtSlider(C.RISK_BAR.steps / 2), 250);
+  assert.equal(C.sliderAtRisk(5000), C.RISK_BAR.steps);
+});
+
+test('a ticket knows what the stop loses and what the target makes', () => {
+  const lv = C.levels({ side: 'short', entry: 1.335, stop: 1.338, target: 1.329, lots: 0.16 });
+  assert.equal(lv.riskUsd, 48);
+  assert.equal(lv.rewardUsd, 96);
+  assert.equal(C.levels({ side: 'short', entry: 1.335, stop: 1.338, target: 1.34, lots: 0.16 }).rewardUsd, null);
+});

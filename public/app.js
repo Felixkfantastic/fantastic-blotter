@@ -27,7 +27,6 @@
     yesNo: [['no', 'No'], ['yes', 'Yes']],
     moneyType: [['fee', 'Fee paid'], ['payout', 'Payout']],
   };
-  const RISK_PICKS = ['25', '50', '60', '100', '120'].map(v => [v, `$${v}`]);
   const LOT_PICKS = ['0.05', '0.10', '0.20', '0.30', '0.50'].map(v => [v, v]);
   const STRONG = ['fear', 'greed', 'fomo', 'excited', 'bored', 'angry', 'revenge'];
 
@@ -92,6 +91,73 @@
     const input = h('input', { autocomplete: 'off', ...attrs, value: value ?? '', oninput: e => onInput(e.target.value) });
     const el = h('label', { class: 'block field' }, h('span', null, label), input);
     el.input = input;
+    return el;
+  }
+
+  // What you are prepared to lose: drag the bar, type the amount, or step it a dollar at a time.
+  // `remember` returns a function that puts the current size back.
+  function riskBar(onChange, remember) {
+    let typing = false;
+    let undo = null;
+    const input = h('input', { inputmode: 'decimal', autocomplete: 'off', placeholder: '0', maxlength: 7,
+      'aria-label': 'Dollars you lose if the stop hits' });
+    const slider = h('input', { type: 'range', min: 0, max: C.RISK_BAR.steps, step: 1, value: 0,
+      'aria-label': 'Dollars you lose if the stop hits' });
+    const amount = () => C.cash(input.value) || 0;
+    const fit = () => input.style.setProperty('width', `${Math.max(1, input.value.length) + 0.4}ch`);
+    const set = usd => {
+      input.value = usd > 0 ? String(usd) : '';
+      onChange(usd);
+    };
+    input.addEventListener('input', () => {
+      typing = true;
+      fit();
+      onChange(amount());
+      typing = false;
+    });
+    slider.addEventListener('input', () => set(C.riskAtSlider(Number(slider.value))));
+    // A finger scrolling the page can start on the bar and move it. The browser then cancels the
+    // touch, so put the amount back to what it was.
+    slider.addEventListener('pointerdown', () => { undo = remember(); });
+    slider.addEventListener('pointercancel', () => { if (undo) undo(); undo = null; });
+    slider.addEventListener('keydown', e => {
+      const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      set(Math.max(0, Math.round(amount()) + step));
+    });
+    const less = button('−', () => set(Math.max(0, Math.ceil(amount()) - 1)), 'opt');
+    const more = button('+', () => set(Math.floor(amount()) + 1), 'opt');
+    less.setAttribute('aria-label', 'Lose one dollar less');
+    more.setAttribute('aria-label', 'Lose one dollar more');
+
+    const capText = h('span', { class: 'cap-text' });
+    const gauge = h('div', { class: 'gauge' },
+      h('div', { class: 'track' }, h('span', { class: 'cap-tick', 'aria-hidden': 'true' }), slider),
+      h('div', { class: 'scale' }, h('span', null, '$0'), capText, h('span', null, '$1,000')));
+    // Always on screen: showing or hiding anything inside this box stops a drag halfway (seen in Chrome).
+    const note = h('p', { class: 'size-note' });
+    const el = h('fieldset', { class: 'block risk' },
+      h('legend', null, 'How much you lose if the stop hits'),
+      h('div', { class: 'stepper' }, less, h('label', { class: 'cash' }, h('span', { 'aria-hidden': 'true' }, '$'), input), more),
+      gauge, note);
+
+    el.say = (text, warn) => {
+      note.textContent = text || 'Drag the bar or type an amount.';
+      note.classList.toggle('over', Boolean(warn));
+    };
+    el.show = (usd, cap) => {
+      // Leave the box alone while it is being typed in.
+      if (!typing) input.value = usd > 0 ? String(usd) : '';
+      fit();
+      if (C.riskAtSlider(Number(slider.value)) !== Math.round(usd)) slider.value = C.sliderAtRisk(usd);
+      slider.setAttribute('aria-valuetext', `$${usd}`);
+      const capAt = C.sliderAtRisk(cap) / C.RISK_BAR.steps;
+      gauge.style.setProperty('--fill', slider.value / C.RISK_BAR.steps);
+      gauge.style.setProperty('--cap', capAt);
+      capText.textContent = `Cap ${C.money(cap)}`;
+      capText.classList.toggle('off', capAt < 0.18 || capAt > 0.78); // it would run into the end labels
+    };
     return el;
   }
 
@@ -196,16 +262,19 @@
     const more = button('+', () => nudge(0.01), 'opt');
     less.setAttribute('aria-label', 'Lower the lot size');
     more.setAttribute('aria-label', 'Raise the lot size');
-    const riskPick = choose('Size it by dollar risk', RISK_PICKS, () => draft.risk, v => update({ risk: draft.risk === v ? '' : v }), { cls: 'five' });
+    const risk = riskBar(usd => update({ risk: usd > 0 ? String(usd) : '', lots: '' }), () => {
+      const before = { risk: draft.risk, lots: draft.lots };
+      return () => update(before);
+    });
     const lotPick = choose('Or tap a lot size', LOT_PICKS, () => draft.lots, setLots, { cls: 'five' });
-    groups.push(riskPick, lotPick);
-    const sizeNote = h('p', { class: 'error' });
-    const sizing = h('section', null, riskPick, lotPick, h('div', { class: 'stepper' }, less, lots, more), sizeNote);
+    groups.push(lotPick);
+    const sizing = h('section', null, risk, lotPick, h('div', { class: 'stepper' }, less, lots, more));
 
     const out = {};
     const cell = (key, label) => h('div', null, h('dt', null, label), (out[key] = h('dd')));
     const readout = h('dl', { class: 'readout block' },
-      cell('stop', 'Stop'), cell('target', 'Target'), cell('rr', 'Reward to risk'), cell('risk', 'At risk'));
+      cell('stop', 'Stop'), cell('target', 'Target'),
+      cell('lose', 'You lose at the stop'), cell('make', 'You make at the target'), cell('rr', 'Reward to risk'));
 
     const checkButtons = C.CHECKS.map(([key, text]) => {
       const b = button(text, () => update({ checks: { ...draft.checks, [key]: !draft.checks[key] } }), 'tick');
@@ -232,18 +301,32 @@
       if (aligned !== null) draft.checks = { ...draft.checks, bias: aligned };
 
       let lv = C.levels(draft);
-      sizeNote.textContent = '';
-      if (draft.risk && lv.stopPips) {
-        const size = C.lotsFor(Number(draft.risk), lv.stopPips);
+      let tooWide = '';
+      if (draft.risk) {
+        // A chosen dollar amount decides the lot size, once there is a stop to measure it against.
+        const size = lv.stopPips ? C.lotsFor(Number(draft.risk), lv.stopPips) : 0;
         draft.lots = size >= 0.01 ? size.toFixed(2) : '';
         lots.input.value = draft.lots;
-        if (!(size >= 0.01)) sizeNote.textContent = `A ${lv.stopPips} pip stop is too wide for $${draft.risk}. Even 0.01 lots risks more.`;
+        if (lv.stopPips && !draft.lots) tooWide = `A ${lv.stopPips} pip stop is too wide for $${draft.risk}. Even 0.01 lots loses more.`;
         lv = C.levels(draft);
       }
+      risk.show(draft.risk ? Number(draft.risk) : (lv.riskUsd ?? 0), C.riskCap(S.trades(), settings, draft.account));
+      risk.say(tooWide ||
+        (draft.risk && !lv.stopPips ? 'Add your entry and stop, and the lot size fills in.'
+          : draft.risk && lv.riskUsd !== null && lv.riskUsd !== Number(draft.risk)
+            ? `${draft.lots} lots. Lots go in 0.01 steps, so you lose ${C.money(lv.riskUsd)} at the stop.`
+            : draft.risk && draft.lots ? `That is ${draft.lots} lots.`
+              : lv.lots > 0 && !lv.stopPips ? `Add your entry and stop to see what ${draft.lots} lots would lose.`
+                : !draft.risk && lv.riskUsd !== null ? `${draft.lots} lots, so you lose ${C.money(lv.riskUsd)} at the stop.` : ''), tooWide);
+      // A typed amount of zero clears the lot size, so the box must follow.
+      if (lots.input.value !== draft.lots) lots.input.value = draft.lots;
       out.stop.textContent = lv.stopPips === null ? '–' : `${lv.stopPips} pips`;
       out.target.textContent = lv.targetPips === null ? '–' : `${lv.targetPips} pips`;
       out.rr.textContent = lv.rr === null ? '–' : `1 : ${lv.rr.toFixed(2)}`;
-      out.risk.textContent = lv.riskUsd === null || draft.action === 'skip' ? '–' : C.money(lv.riskUsd);
+      const losing = draft.action === 'take' && lv.riskUsd !== null;
+      out.lose.textContent = losing ? C.money(-lv.riskUsd) : '–';
+      out.lose.classList.toggle('neg', losing);
+      out.make.textContent = draft.action === 'take' && lv.rewardUsd !== null ? C.money(lv.rewardUsd) : '–';
       // Wait for a pause in typing before complaining about half-typed prices.
       clearTimeout(errorTimer);
       priceError.textContent = '';
@@ -289,7 +372,8 @@
       if (draft.action === 'skip') need(draft.skipReason, skip, 'Say why you are skipping it.');
       else {
         need(lv.entry !== null && lv.stop !== null && lv.target !== null, prices, 'Enter entry, stop and target.');
-        need(lv.lots > 0, sizing, 'Choose a dollar risk or a lot size.');
+        need(lv.lots > 0 || (draft.risk && !lv.stopPips), sizing,
+          draft.risk ? 'That amount is too small for this stop. Raise it or tighten the stop.' : 'Set how much you can lose, or pick a lot size.');
         need(draft.feelings.length, feelings, 'Tap how you feel.');
         need(!draft.feelings.some(f => STRONG.includes(f)) || draft.fitsRules, fits, 'Answer whether this fits your rules.');
         need(draft.gut, gut, 'Make your gut call.');
@@ -376,7 +460,8 @@
     const r = t.result;
     const rows = t.plan.action === 'skip' ? [detail('Price reached', name('skipOutcome', r.outcome))] : [
       detail('Result', h('strong', { class: r.r < 0 ? 'neg' : '' }, C.rText(r.r))),
-      detail('In dollars', h('span', { class: C.pnl(t) < 0 ? 'neg' : '' }, C.money(C.pnl(t)))),
+      detail(C.pnl(t) < 0 ? 'You lost' : C.pnl(t) > 0 ? 'You made' : 'In dollars',
+        h('span', { class: C.pnl(t) < 0 ? 'neg' : '' }, C.money(C.pnl(t)))),
       detail('How it ended', name('outcome', r.outcome)),
       detail('Exit', price(r.exit)),
       detail('1R before stop', name('answer', r.r1)),
@@ -474,7 +559,7 @@
       if (problems.length) return;
 
       const now = C.isoLocal();
-      const typed = C.num(f.pnl);
+      const typed = C.cash(f.pnl);
       const result = skipped ? { outcome: f.outcome, day: f.day, lesson: f.lesson.trim() } : {
         outcome: f.outcome, exit: C.num(f.exit), r,
         pnlUsd: typed === null ? null : Math.abs(typed) * (typed < 0 || r <= 0 ? -1 : 1),
@@ -531,7 +616,9 @@
       typeof p.stop === 'number' ? detail('Stop', `${price(p.stop)}, ${p.stopPips ?? '–'} pips`) : null,
       typeof p.target === 'number' ? detail('Target', `${price(p.target)}, ${p.targetPips ?? '–'} pips`) : null,
       typeof p.rr === 'number' ? detail('Reward to risk', `1 : ${p.rr.toFixed(2)}`) : null,
-      p.action === 'take' ? detail('Size', `${p.lots} lots, ${C.money(p.riskUsd || 0)} at risk`) : null,
+      p.action === 'take' ? detail('Size', `${p.lots} lots`) : null,
+      p.action === 'take' ? detail('You lose at the stop', h('span', { class: 'neg' }, C.money(-(p.riskUsd || 0)))) : null,
+      p.action === 'take' && p.targetPips ? detail('You make at the target', C.money(C.usdFor(p.targetPips, p.lots))) : null,
       detail('Weekly bias', p.bias ? name('view', p.bias) : 'Not set'),
       detail('Unticked', C.missingChecks(p.setup, p.checks).join(', ') || 'Nothing'),
       detail('Feeling', p.feelings.map(f => name('feelings', f)).join(', ') || '–'),
@@ -631,7 +718,7 @@
     const f = moneyDraft;
     f.day ||= C.dayOf(new Date());
     const add = () => {
-      const amount = C.num(f.amount);
+      const amount = C.cash(f.amount);
       if (!(amount > 0) || !f.day) return toast('Enter an amount and a date.');
       const data = { type: f.type, amount, date: f.day, note: f.note.trim() };
       f.amount = ''; f.note = '';
@@ -704,6 +791,7 @@
           ['Net', C.rText(s.netR), s.netR < 0],
           ['Net in dollars', C.money(s.netUsd), s.netUsd < 0],
         ]),
+        h('p', { class: 'hint' }, 'Figures in brackets are losses.'),
         s.n < 30 ? h('p', { class: 'hint' }, `${30 - s.n} more closed trades to reach 30. Until then these are early signals.`) : null,
         equityChart(s.equity),
         two ? h('section', null, h('h3', null, 'Always 1R, or always 2R?'),
@@ -821,7 +909,7 @@
     const saveRules = () => {
       const next = { ...rules };
       for (const key of ['maxRisk', 'dailyMax', 'accountSize', 'halfRiskAt']) {
-        next[key] = C.num(next[key]);
+        next[key] = C.cash(next[key]);
         if (!(next[key] > 0)) return toast('Each rule needs a number above zero.');
       }
       saveSettings(next, 'Rules saved');
